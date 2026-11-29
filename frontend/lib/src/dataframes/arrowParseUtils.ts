@@ -79,6 +79,80 @@ function isPandasRangeIndex(
 }
 
 /**
+ * Parse JSON that may contain the non-standard tokens Python's json.dumps
+ * emits for non-finite floats: `NaN`, `Infinity`, and `-Infinity`.
+ *
+ * pyarrow writes pandas schema metadata with those tokens when a column
+ * label (or other metadata value) is NaN or Inf. Standard `JSON.parse`
+ * rejects them and `st.dataframe` crashes (issue #18119). Tokens inside
+ * string literals are left alone; outside strings they become `null`.
+ */
+export function parseNonStrictJson(text: string): unknown {
+  return JSON.parse(replacePythonNonFiniteJsonTokens(text))
+}
+
+function isJsonTokenBoundary(char: string | undefined): boolean {
+  return char === undefined || /[\s,:[\]{}]/.test(char)
+}
+
+function replacePythonNonFiniteJsonTokens(text: string): string {
+  let result = ""
+  let inString = false
+  let escaped = false
+  let i = 0
+
+  while (i < text.length) {
+    const char = text[i]
+
+    if (inString) {
+      result += char
+      if (escaped) {
+        escaped = false
+      } else if (char === "\\") {
+        escaped = true
+      } else if (char === '"') {
+        inString = false
+      }
+      i += 1
+      continue
+    }
+
+    if (char === '"') {
+      inString = true
+      result += char
+      i += 1
+      continue
+    }
+
+    const token =
+      text.startsWith("-Infinity", i) &&
+      isJsonTokenBoundary(text[i - 1]) &&
+      isJsonTokenBoundary(text[i + 9])
+        ? "-Infinity"
+        : text.startsWith("Infinity", i) &&
+            isJsonTokenBoundary(text[i - 1]) &&
+            isJsonTokenBoundary(text[i + 8])
+          ? "Infinity"
+          : text.startsWith("NaN", i) &&
+              isJsonTokenBoundary(text[i - 1]) &&
+              isJsonTokenBoundary(text[i + 3])
+            ? "NaN"
+            : undefined
+
+    if (token !== undefined) {
+      result += "null"
+      i += token.length
+      continue
+    }
+
+    result += char
+    i += 1
+  }
+
+  return result
+}
+
+/**
  * Parse the Pandas schema that is embedded as JSON string in the Arrow table.
  * This is only present if the table was processed through Pandas.
  */
@@ -89,7 +163,7 @@ function parsePandasSchema(table: Table): PandasSchema | undefined {
     // did not touch Pandas during serialization.
     return undefined
   }
-  const pandasSchema = JSON.parse(schema) as PandasSchema
+  const pandasSchema = parseNonStrictJson(schema) as PandasSchema
   // A table edited after `pyarrow.Table.from_pandas` (for example, with
   // `select`) can keep metadata naming index fields it no longer has. Those
   // entries are skipped so the remaining columns still load.
