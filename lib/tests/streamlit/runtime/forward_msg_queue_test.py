@@ -363,6 +363,9 @@ class ForwardMsgQueueTest(unittest.TestCase):
         messages belonging to those fragment_ids should be cleared or in other words,
         all other delta messages not belonging to one of the passed fragment ids, should
         be preserved.
+
+        The retained full-run ``script_finished`` is downgraded because this
+        clear dropped unflushed fragment output from that run (issue #18180).
         """
         fmq = ForwardMsgQueue()
 
@@ -409,7 +412,7 @@ class ForwardMsgQueueTest(unittest.TestCase):
 
         expected_new_finished_message = ForwardMsg()
         expected_new_finished_message.script_finished = (
-            ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY
+            ForwardMsg.ScriptFinishedStatus.FINISHED_EARLY_FOR_RERUN
         )
 
         fmq.clear(
@@ -431,6 +434,85 @@ class ForwardMsgQueueTest(unittest.TestCase):
 
         fmq.clear()
         assert fmq._queue == []
+
+    def test_fragment_clear_keeps_successful_full_run_when_nothing_dropped(self):
+        """A fragment clear that drops no deltas leaves FINISHED_SUCCESSFULLY.
+
+        The previous full run already flushed (or never queued) those
+        fragments, so the retained finish still describes a complete app.
+        """
+        fmq = ForwardMsgQueue()
+
+        script_finished_msg = ForwardMsg()
+        script_finished_msg.script_finished = (
+            ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY
+        )
+
+        unrelated_fragment_delta = ForwardMsg()
+        unrelated_fragment_delta.delta.new_element.text.body = "other"
+        unrelated_fragment_delta.metadata.delta_path[:] = make_delta_path(
+            RootContainer.MAIN, (), 1
+        )
+        unrelated_fragment_delta.delta.fragment_id = "other_fragment"
+
+        fmq.enqueue(NEW_SESSION_MSG)
+        fmq.enqueue(unrelated_fragment_delta)
+        fmq.enqueue(TEXT_DELTA_MSG1)
+        fmq.enqueue(script_finished_msg)
+
+        fmq.clear(
+            retain_lifecycle_msgs=True, fragment_ids_this_run=["current_fragment"]
+        )
+
+        assert NEW_SESSION_MSG in fmq._queue
+        assert unrelated_fragment_delta in fmq._queue
+        assert TEXT_DELTA_MSG1 in fmq._queue
+        finishes = [m for m in fmq._queue if m.WhichOneof("type") == "script_finished"]
+        assert len(finishes) == 1
+        assert (
+            finishes[0].script_finished
+            == ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY
+        )
+
+    def test_fragment_clear_downgrades_unflushed_full_run(self):
+        """Queue-only repro for issue #18180.
+
+        A completed full-app run still sitting in the queue is followed by a
+        fragment rerun of one of its fragments. The fragment deltas are
+        dropped so they can be redrawn, and the retained finish must not stay
+        FINISHED_SUCCESSFULLY or the browser prunes those nodes.
+        """
+        fmq = ForwardMsgQueue()
+
+        fragment_delta = ForwardMsg()
+        fragment_delta.delta.new_element.text.body = "fragment"
+        fragment_delta.delta.fragment_id = "my_fragment"
+        fragment_delta.metadata.delta_path[:] = make_delta_path(
+            RootContainer.MAIN, (), 1
+        )
+
+        script_finished_msg = ForwardMsg()
+        script_finished_msg.script_finished = (
+            ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY
+        )
+
+        fmq.enqueue(NEW_SESSION_MSG)
+        fmq.enqueue(TEXT_DELTA_MSG1)
+        fmq.enqueue(fragment_delta)
+        fmq.enqueue(script_finished_msg)
+
+        fmq.clear(retain_lifecycle_msgs=True, fragment_ids_this_run=["my_fragment"])
+
+        assert NEW_SESSION_MSG in fmq._queue
+        assert TEXT_DELTA_MSG1 in fmq._queue
+        assert fragment_delta not in fmq._queue
+        finishes = [m for m in fmq._queue if m.WhichOneof("type") == "script_finished"]
+        assert len(finishes) == 1
+        assert (
+            finishes[0].script_finished
+            == ForwardMsg.ScriptFinishedStatus.FINISHED_EARLY_FOR_RERUN
+        )
+        assert not finishes[0].metadata.HasField("delivery")
 
     @staticmethod
     def _fragment_delta(fragment_id: str, delta_path: list[int]) -> ForwardMsg:

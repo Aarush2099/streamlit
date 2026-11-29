@@ -289,7 +289,11 @@ def _update_script_finished_message(
     - A full-app clear downgrades every finish to ``FINISHED_EARLY_FOR_RERUN``,
       so a stale ``FINISHED_SUCCESSFULLY`` can't reset widget state in the
       browser.
-    - A fragment clear never changes ``FINISHED_SUCCESSFULLY``.
+    - A fragment clear leaves ``FINISHED_SUCCESSFULLY`` alone if it dropped no
+      fragment deltas from that full run. If it did drop some, the finish is
+      downgraded to ``FINISHED_EARLY_FOR_RERUN`` so the browser does not treat
+      the run as complete and prune the nodes that were just removed
+      (issue #18180).
     - A fragment clear keeps ``FINISHED_FRAGMENT_RUN_SUCCESSFULLY`` if it dropped
       nothing from that run, or only output of some of the run's own fragments.
       Those fragments are listed in ``metadata.delivery``.
@@ -299,11 +303,19 @@ def _update_script_finished_message(
     ``new_session``.
     """
     status = msg.script_finished
-    if is_fragment_run and status == ForwardMsg.FINISHED_SUCCESSFULLY:
-        # A fragment should not modify the finished status of a full app run,
-        # because the fragment finished state is different and the frontend
-        # might not trigger cleanups etc. correctly.
+    if (
+        is_fragment_run
+        and status == ForwardMsg.FINISHED_SUCCESSFULLY
+        and not dropped_fragment_ids
+    ):
+        # A fragment should not rewrite the finished status of a complete full
+        # app run: the fragment finished state is different, and the frontend
+        # might not trigger cleanups correctly.
         return
+    # If a fragment clear dropped unflushed fragment output from a full run
+    # that finished successfully, the retained message no longer describes a
+    # complete app. Leaving FINISHED_SUCCESSFULLY would make the browser prune
+    # those nodes (issue #18180). Fall through and downgrade in that case.
 
     if is_fragment_run and status == ForwardMsg.FINISHED_FRAGMENT_RUN_SUCCESSFULLY:
         # This run reached its end, and the next run's cleanup only covers the
