@@ -269,6 +269,12 @@ def _is_retained_on_clear(
     if _is_toast_delta(msg):
         return True
 
+    # A heartbeat_ack is the one-shot reply to a client heartbeat. If it is
+    # dropped here, a host that sent a single heartbeat never gets an answer
+    # (issue #17030).
+    if msg.WhichOneof("type") == "heartbeat_ack":
+        return True
+
     # A fragment rerun only drops deltas of the fragments it is about to rerun.
     # Other fragments' deltas are kept, as are main-script deltas and non-delta
     # messages (their fragment_id is empty).

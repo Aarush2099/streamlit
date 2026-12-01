@@ -358,6 +358,36 @@ class ForwardMsgQueueTest(unittest.TestCase):
 
         assert fmq._queue == []
 
+    def test_clear_retains_heartbeat_ack(self):
+        """A queued heartbeat_ack survives a lifecycle-retaining clear (#17030).
+
+        The ack answers a single client heartbeat, so it must still be sent
+        when a new script run clears the queue before it is flushed.
+        """
+        fmq = ForwardMsgQueue()
+
+        heartbeat_ack_msg = ForwardMsg()
+        heartbeat_ack_msg.heartbeat_ack = True
+
+        fmq.enqueue(TEXT_DELTA_MSG1)
+        fmq.enqueue(heartbeat_ack_msg)
+
+        fmq.clear(retain_lifecycle_msgs=True)
+
+        assert fmq._queue == [heartbeat_ack_msg]
+
+    def test_clear_without_retain_drops_heartbeat_ack(self):
+        """A full (non-lifecycle) clear still drops a queued heartbeat_ack."""
+        fmq = ForwardMsgQueue()
+
+        heartbeat_ack_msg = ForwardMsg()
+        heartbeat_ack_msg.heartbeat_ack = True
+
+        fmq.enqueue(heartbeat_ack_msg)
+        fmq.clear()
+
+        assert fmq._queue == []
+
     def test_clear_with_fragmentid_preserve_unrelated_delta_messages(self):
         """When we pass fragment_ids_this_run to the clear function, only delta
         messages belonging to those fragment_ids should be cleared or in other words,
