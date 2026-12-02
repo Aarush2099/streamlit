@@ -47,6 +47,8 @@ import InputInstructions from "~lib/components/shared/InputInstructions/InputIns
 import Tooltip, { Placement } from "~lib/components/shared/Tooltip/Tooltip"
 import {
   isRequiredEmptyText,
+  readRequiredBlockedUiValue,
+  REQUIRED_BLOCKED_UI_VALUE_KEY,
   requiredFieldError,
 } from "~lib/components/widgets/BaseWidget/requiredField"
 import { WidgetLabel } from "~lib/components/widgets/BaseWidget/WidgetLabel"
@@ -153,18 +155,29 @@ function TextInput({
 }: Props): ReactElement {
   /**
    * The value specified by the user via the UI. If the user didn't touch this
-   * widget's UI, the default value is used.
+   * widget's UI, the default value is used. After remount, prefer a blocked
+   * empty edit persisted in element state over the last accepted value.
    */
-  const [uiValue, setUiValue] = useState<string | null>(
-    () => getStateFromWidgetMgr(widgetMgr, element) ?? null
-  )
+  const [uiValue, setUiValue] = useState<string | null>(() => {
+    const blockedUiValue = readRequiredBlockedUiValue<string | null>(
+      widgetMgr,
+      element.id
+    )
+    if (blockedUiValue !== undefined) {
+      return blockedUiValue
+    }
+    return getStateFromWidgetMgr(widgetMgr, element) ?? null
+  })
 
   const { width, elementRef } = useCalculatedDimensions()
 
   /**
    * True if the user-specified state.value has not yet been synced to the WidgetStateManager.
+   * Restored from element state after a remount (see REQUIRED_BLOCKED_UI_VALUE_KEY).
    */
-  const [dirty, setDirty] = useState(false)
+  const [dirty, setDirty] = useState(
+    () => readRequiredBlockedUiValue(widgetMgr, element.id) !== undefined
+  )
 
   /**
    * Whether the input is currently focused.
@@ -212,7 +225,10 @@ function TextInput({
   // rerun while the widget identity stays stable (only the regex is part of
   // the widget ID), and a stored string would otherwise go stale.
   const [hasUserError, setHasUserError] = useState(false)
-  const [hasRequiredError, setHasRequiredError] = useState(false)
+  // Restored from element state after a remount (see REQUIRED_BLOCKED_UI_VALUE_KEY).
+  const [hasRequiredError, setHasRequiredError] = useState(
+    () => readRequiredBlockedUiValue(widgetMgr, element.id) !== undefined
+  )
 
   const onFormCleared = useCallback(() => {
     uiValueRef.current = element.default ?? null
@@ -359,6 +375,22 @@ function TextInput({
   if (hasRequiredError && requiredError === null) {
     setHasRequiredError(false)
   }
+
+  // Persist the blocked empty edit while its required error shows, so a remount
+  // restores it (see REQUIRED_BLOCKED_UI_VALUE_KEY).
+  const hasRequiredBlock = dirty && requiredError !== null
+  useEffect(() => {
+    if (hasRequiredBlock) {
+      widgetMgr.setElementState(
+        element.id,
+        REQUIRED_BLOCKED_UI_VALUE_KEY,
+        uiValue
+      )
+    } else {
+      widgetMgr.deleteElementState(element.id, REQUIRED_BLOCKED_UI_VALUE_KEY)
+    }
+  }, [element.id, hasRequiredBlock, uiValue, widgetMgr])
+
   const validateDisplayed = hasValidationConfig
     ? (configError ?? userError)
     : null

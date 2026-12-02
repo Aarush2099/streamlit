@@ -1361,6 +1361,62 @@ describe("TextInput widget", () => {
       expect(textInput).toHaveAttribute("aria-required", "true")
     })
 
+    it("keeps a blocked empty value and its error across a remount", async () => {
+      const user = userEvent.setup()
+      const props = getProps({ required: true, default: "hello" })
+      const { unmount } = render(<TextInput {...props} />)
+
+      const textInput = screen.getByRole("textbox")
+      await user.clear(textInput)
+      await user.click(document.body)
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "This field is required."
+      )
+
+      // A sibling rerun that inserts an element above the field remounts it.
+      unmount()
+      render(<TextInput {...props} />)
+
+      const remounted = screen.getByRole("textbox")
+      expect(remounted).toHaveValue("")
+      expect(remounted).toHaveAttribute("aria-invalid", "true")
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "This field is required."
+      )
+      expect(props.widgetMgr.getStringValue(props.element)).toBe("hello")
+
+      // The restored field is still dirty, so a new value commits.
+      await user.type(remounted, "abc")
+      await user.click(document.body)
+      await waitFor(() => {
+        expect(props.widgetMgr.getStringValue(props.element)).toBe("abc")
+      })
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+    })
+
+    it("does not restore a blocked empty value after a later commit", async () => {
+      const user = userEvent.setup()
+      const props = getProps({ required: true, default: "hello" })
+      const { unmount } = render(<TextInput {...props} />)
+
+      const textInput = screen.getByRole("textbox")
+      await user.clear(textInput)
+      await user.click(document.body)
+      expect(screen.getByRole("alert")).toBeInTheDocument()
+
+      await user.type(textInput, "abc")
+      await user.click(document.body)
+      await waitFor(() => {
+        expect(props.widgetMgr.getStringValue(props.element)).toBe("abc")
+      })
+
+      unmount()
+      render(<TextInput {...props} />)
+
+      expect(screen.getByRole("textbox")).toHaveValue("abc")
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+    })
+
     it("does not show a required error on unedited empty blur", async () => {
       const user = userEvent.setup()
       render(<TextInput {...getProps({ required: true })} />)

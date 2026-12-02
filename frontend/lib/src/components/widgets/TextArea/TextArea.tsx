@@ -35,6 +35,8 @@ import InputInstructions from "~lib/components/shared/InputInstructions/InputIns
 import Tooltip, { Placement } from "~lib/components/shared/Tooltip/Tooltip"
 import {
   isRequiredEmptyText,
+  readRequiredBlockedUiValue,
+  REQUIRED_BLOCKED_UI_VALUE_KEY,
   requiredFieldError,
 } from "~lib/components/widgets/BaseWidget/requiredField"
 import { WidgetLabel } from "~lib/components/widgets/BaseWidget/WidgetLabel"
@@ -73,30 +75,11 @@ export interface Props {
 
 type TextAreaValue = string | null
 
-/**
- * Element-state key for the empty value of a required field whose commit was
- * blocked. WidgetStateManager keeps it across remounts, so a rerun that
- * briefly removes the field doesn't snap the UI back to the last accepted
- * value. Presence of the entry also restores `dirty` and the required error.
- */
-const REQUIRED_BLOCKED_UI_VALUE_KEY = "requiredBlockedUiValue"
-
 const getStateFromWidgetMgr = (
   widgetMgr: WidgetStateManager,
   element: TextAreaProto
 ): TextAreaValue | null => {
   return widgetMgr.getStringValue(element) ?? null
-}
-
-/** Returns the blocked empty edit saved before an unmount, or `undefined` when there is none. */
-const readBlockedUiValue = (
-  widgetMgr: WidgetStateManager,
-  elementId: string
-): TextAreaValue | undefined => {
-  return widgetMgr.getElementState<TextAreaValue>(
-    elementId,
-    REQUIRED_BLOCKED_UI_VALUE_KEY
-  )
 }
 
 const getDefaultStateFromProto = (element: TextAreaProto): TextAreaValue => {
@@ -141,7 +124,7 @@ const TextArea: FC<Props> = ({
    * Restored from element state after a remount (see REQUIRED_BLOCKED_UI_VALUE_KEY).
    */
   const [dirty, setDirty] = useState(
-    () => readBlockedUiValue(widgetMgr, element.id) !== undefined
+    () => readRequiredBlockedUiValue(widgetMgr, element.id) !== undefined
   )
   /**
    * Whether the area is currently focused.
@@ -154,7 +137,7 @@ const TextArea: FC<Props> = ({
    * state after a remount (see REQUIRED_BLOCKED_UI_VALUE_KEY).
    */
   const [hasRequiredError, setHasRequiredError] = useState(
-    () => readBlockedUiValue(widgetMgr, element.id) !== undefined
+    () => readRequiredBlockedUiValue(widgetMgr, element.id) !== undefined
   )
 
   // Determine if we should use auto-expansion.
@@ -175,7 +158,10 @@ const TextArea: FC<Props> = ({
    * empty edit persisted in element state over the last accepted value.
    */
   const [uiValue, setUiValue] = useState<string | null>(() => {
-    const blockedUiValue = readBlockedUiValue(widgetMgr, element.id)
+    const blockedUiValue = readRequiredBlockedUiValue<TextAreaValue>(
+      widgetMgr,
+      element.id
+    )
     if (blockedUiValue !== undefined) {
       return blockedUiValue
     }

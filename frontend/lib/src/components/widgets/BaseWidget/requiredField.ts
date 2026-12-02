@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import type { WidgetStateManager } from "~lib/WidgetStateManager"
+
 /**
  * User-facing message when a required widget is still empty after the user
  * tries to commit it or a form submit fails. Required widgets share this
@@ -47,4 +49,23 @@ export function requiredFieldError(
  */
 export function isRequiredEmptyText(value: string | null): boolean {
   return value === null || value.trim() === ""
+}
+
+/**
+ * Element-state key for the empty value of a required field whose commit was
+ * blocked. WidgetStateManager keeps it across remounts, so a rerun that
+ * briefly removes the field doesn't snap the UI back to the last accepted
+ * value. Presence of the entry also restores `dirty` and the required error.
+ */
+export const REQUIRED_BLOCKED_UI_VALUE_KEY = "requiredBlockedUiValue"
+
+/**
+ * Returns the blocked empty edit saved before an unmount, or `undefined`
+ * when there is none.
+ */
+export function readRequiredBlockedUiValue<T>(
+  widgetMgr: WidgetStateManager,
+  elementId: string
+): T | undefined {
+  return widgetMgr.getElementState<T>(elementId, REQUIRED_BLOCKED_UI_VALUE_KEY)
 }
